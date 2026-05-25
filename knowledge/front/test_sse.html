@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>FastAPI SSE 测试页面</title>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; padding: 2rem; max-width: 800px; margin: 0 auto; background-color: #f5f5f5; }
+        .container { background: white; padding: 2rem; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); }
+        h2 { margin-top: 0; color: #333; }
+        button { padding: 10px 20px; background-color: #007BFF; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; }
+        button:hover { background-color: #0056b3; }
+        button:disabled { background-color: #ccc; cursor: not-allowed; }
+        #log { margin-top: 20px; border: 1px solid #ddd; padding: 15px; height: 300px; overflow-y: auto; background: #fafafa; border-radius: 4px; }
+        .log-item { padding: 8px; border-bottom: 1px solid #eee; font-family: monospace; }
+        .log-item:last-child { border-bottom: none; }
+        .event-type { color: #007BFF; font-weight: bold; margin-right: 10px; }
+        .event-data { color: #333; }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h2>FastAPI SSE 实时数据推送测试</h2>
+        <button id="connectBtn">建立连接并接收数据</button>
+        <div id="log"></div>
+    </div>
+
+    <script>
+        let eventSource = null;
+        const connectBtn = document.getElementById('connectBtn');
+        const logDiv = document.getElementById('log');
+
+        function addLog(eventType, data) {
+            const item = document.createElement('div');
+            item.className = 'log-item';
+            // 将接收到的数据格式化展示
+            item.innerHTML = `<span class="event-type">[${eventType}]</span><span class="event-data">${data}</span>`;
+            logDiv.appendChild(item);
+            // 自动滚动到底部
+            logDiv.scrollTop = logDiv.scrollHeight;
+        }
+
+        connectBtn.onclick = function() {
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+                connectBtn.textContent = '建立连接并接收数据';
+                addLog('系统', '连接已手动关闭');
+                return;
+            }
+
+            // 创建 EventSource 连接，路径与你后端的 @app.get("/stream-json") 对应
+            eventSource = new EventSource('/stream-json');
+            connectBtn.textContent = '断开连接';
+
+            // 监听连接打开
+            eventSource.onopen = function() {
+                addLog('系统', 'SSE 连接已建立...');
+            };
+
+            // 监听后端自定义的 event: processing
+            eventSource.addEventListener('processing', function(e) {
+                const data = JSON.parse(e.data);
+                addLog('processing', `进度更新: ${data.progress}%`);
+            });
+
+            // 监听后端自定义的 event: completed
+            eventSource.addEventListener('completed', function(e) {
+                const data = JSON.parse(e.data);
+                addLog('completed', `任务结束: ${data.result}`);
+                // 任务完成后自动关闭连接
+                eventSource.close();
+                eventSource = null;
+                connectBtn.textContent = '建立连接并接收数据';
+            });
+
+            // 监听通用消息（如果后端发送的消息没有指定 event，会走这里）
+            eventSource.onmessage = function(e) {
+                addLog('message', e.data);
+            };
+
+            // 监听连接错误
+            eventSource.onerror = function(err) {
+                console.error("SSE Error:", err);
+                addLog('系统', '连接发生错误或已断开');
+                eventSource.close();
+                eventSource = null;
+                connectBtn.textContent = '建立连接并接收数据';
+            };
+        };
+    </script>
+</body>
+</html>

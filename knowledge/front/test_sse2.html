@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>SSE 队列实时推送测试 (全量版)</title>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; padding: 20px; background-color: #f4f6f8; margin: 0; }
+        h1 { color: #333; margin-bottom: 20px; }
+
+        /* 顶部控制栏 */
+        .control-bar {
+            margin-bottom: 20px;
+            padding: 15px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+
+        .status-indicator {
+            padding: 5px 10px;
+            border-radius: 4px;
+            font-size: 0.9em;
+            font-weight: bold;
+            color: #fff;
+            background-color: #ccc; /* 默认灰色 */
+        }
+        .status-connected { background-color: #28a745; } /* 绿色 */
+        .status-closed { background-color: #dc3545; } /* 红色 */
+
+        button {
+            padding: 8px 16px;
+            cursor: pointer;
+            border: 1px solid #007bff;
+            background-color: #007bff;
+            color: white;
+            border-radius: 4px;
+            font-size: 14px;
+            transition: background 0.2s;
+        }
+        button:hover { background-color: #0056b3; }
+        button:disabled {
+            background-color: #a0a0a0;
+            border-color: #a0a0a0;
+            cursor: not-allowed;
+        }
+
+        /* 主体布局：左右分栏 */
+        .main-container {
+            display: flex;
+            gap: 20px;
+            height: calc(100vh - 180px); /* 减去头部高度 */
+        }
+
+        /* 通用面板样式 */
+        .panel {
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .panel-header {
+            font-weight: bold;
+            margin-bottom: 15px;
+            font-size: 1.1em;
+            color: #444;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 10px;
+        }
+
+        /* 左侧：SSE 消息流 (只读) */
+        #sse-panel {
+            flex: 2; /* 占据 2/3 宽度 */
+        }
+        #sse-log {
+            flex: 1;
+            width: 100%;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 10px;
+            background-color: #f9f9f9;
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+            font-size: 13px;
+            color: #333;
+            overflow-y: auto;
+            resize: none;
+            box-sizing: border-box;
+        }
+        .log-item { margin-bottom: 8px; line-height: 1.5; border-bottom: 1px dashed #eee; padding-bottom: 4px; }
+        .log-time { color: #888; margin-right: 8px; font-size: 0.9em; }
+
+        /* 右侧：操作与输入 */
+        #control-panel {
+            flex: 1; /* 占据 1/3 宽度 */
+            gap: 20px;
+        }
+
+        .input-group {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            margin-bottom: 15px;
+        }
+        label { font-weight: 500; color: #555; }
+        input[type="text"] {
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+
+        #operation-log {
+            flex: 1;
+            width: 100%;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            padding: 10px;
+            background-color: #fff;
+            font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, Courier, monospace;
+            font-size: 13px;
+            color: #d9534f; /* 默认红色字体用于提示 */
+            overflow-y: auto;
+            resize: none;
+            box-sizing: border-box;
+        }
+        .log-success { color: #28a745; }
+        .log-info { color: #17a2b8; }
+        .log-error { color: #dc3545; }
+
+    </style>
+</head>
+<body>
+
+    <h1>SSE 队列实时推送测试</h1>
+
+    <!-- 顶部连接控制 -->
+    <div class="control-bar">
+        <button id="connect-btn" onclick="connectSSE()">1. 建立 SSE 连接</button>
+        <div>当前状态: <span id="status-text" class="status-indicator">未连接</span></div>
+    </div>
+
+    <div class="main-container">
+        <!-- 左侧：SSE 实时消息流 -->
+        <div class="panel" id="sse-panel">
+            <div class="panel-header">SSE 实时消息流 (服务端推送)</div>
+            <textarea id="sse-log" readonly placeholder="等待服务端推送消息..."></textarea>
+        </div>
+
+        <!-- 右侧：操作与输入 -->
+        <div class="panel" id="control-panel">
+            <div class="panel-header">数据生产控制</div>
+
+            <div class="input-group">
+                <label for="data-input">输入要生产的数据内容：</label>
+                <input type="text" id="data-input" placeholder="例如：订单ID_1001">
+            </div>
+
+            <div style="display: flex; gap: 10px;">
+                <button onclick="produceData()" style="flex:1; background-color: #28a745; border-color: #28a745;">2. 生产数据</button>
+                <button onclick="stopStream()" style="flex:1; background-color: #dc3545; border-color: #dc3545;">3. 发送结束标志</button>
+            </div>
+
+            <div class="panel-header" style="margin-top: 20px;">操作日志反馈</div>
+            <textarea id="operation-log" readonly placeholder="操作结果将显示在这里..."></textarea>
+        </div>
+    </div>
+
+<script>
+    let eventSource = null;
+    let connectionId = null; // 用于标识当前连接的全局变量
+
+    const connectBtn = document.getElementById('connect-btn');
+    const statusText = document.getElementById('status-text');
+    const sseLog = document.getElementById('sse-log');
+    const operationLog = document.getElementById('operation-log');
+    const dataInput = document.getElementById('data-input');
+
+    // 辅助函数：添加日志
+    function addLog(element, message, type = '') {
+        const time = new Date().toLocaleTimeString();
+        // 如果是 textarea，直接追加文本
+        if (element.tagName === 'TEXTAREA') {
+            element.value += `[${time}] ${message}\n`;
+            element.scrollTop = element.scrollHeight; // 自动滚动到底部
+        }
+    }
+
+    // 1. 建立连接
+    function connectSSE() {
+        // 防止重复点击
+        if (eventSource) {
+            addLog(operationLog, "连接已存在，请勿重复点击", "log-error");
+            return;
+        }
+
+        addLog(operationLog, "正在请求建立连接...", "log-info");
+        connectBtn.disabled = true;
+
+        // 前端生成唯一ID
+        connectionId = crypto.randomUUID();
+
+        // 通过 URL 参数将 connection_id 传给后端
+        eventSource = new EventSource(`/connect?connection_id=${connectionId}`);
+
+        eventSource.onopen = function() {
+            addLog(operationLog, `连接已建立，ID: ${connectionId}`, "log-success");
+            updateStatus(true);
+        };
+
+        eventSource.onmessage = function(event) {
+            try {
+                const data = JSON.parse(event.data);
+                if (data.type === 'STOP') {
+                    addLog(sseLog, `🛑 收到结束信号: ${data.msg}`, "log-info");
+                    closeConnection();
+                } else {
+                    addLog(sseLog, `📩 收到数据: ${JSON.stringify(data)}`);
+                }
+            } catch (e) {
+                addLog(sseLog, `⚠️ 收到非JSON数据: ${event.data}`);
+            }
+        };
+
+        eventSource.onerror = function(err) {
+            console.error("SSE 错误", err);
+            // 如果连接被关闭，eventSource.readyState 会变成 2 (CLOSED)
+            if (eventSource.readyState === 2) {
+                addLog(operationLog, "SSE 连接已断开", "log-error");
+                closeConnection();
+            }
+        };
+    }
+
+    // 2. 生产数据
+    async function produceData() {
+        if (!connectionId) {
+            alert("请先建立连接！");
+            return;
+        }
+
+        const content = dataInput.value.trim() || "默认业务数据";
+
+        try {
+            // 发送数据时，在 URL 参数中带上 connection_id
+            const response = await fetch(`/produce?connection_id=${connectionId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify({ content: content })
+            });
+
+            const result = await response.json();
+            if (response.ok) {
+                addLog(operationLog, `✅ 成功发送: ${content}`, "log-success");
+                dataInput.value = ''; // 清空输入框
+            } else {
+                addLog(operationLog, `❌ 发送失败: ${result.detail}`, "log-error");
+            }
+        } catch (error) {
+            addLog(operationLog, `❌ 网络错误: ${error.message}`, "log-error");
+        }
+    }
+
+    // 3. 发送结束标志
+    async function stopStream() {
+        if (!connectionId) {
+            alert("请先建立连接！");
+            return;
+        }
+
+        try {
+            const response = await fetch(`/stop?connection_id=${connectionId}`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json'
+                }
+            });
+            const result = await response.json();
+            if (response.ok) {
+                addLog(operationLog, "🏁 结束信号已发送，等待服务端关闭...", "log-info");
+            } else {
+                addLog(operationLog, `❌ 发送失败: ${result.detail}`, "log-error");
+            }
+        } catch (error) {
+            addLog(operationLog, `❌ 网络错误: ${error.message}`, "log-error");
+        }
+    }
+
+    // 关闭连接（内部调用）
+    function closeConnection() {
+        if (eventSource) {
+            eventSource.close();
+            eventSource = null;
+        }
+        connectionId = null;
+        updateStatus(false);
+        connectBtn.disabled = false; // 允许重新连接
+        connectBtn.innerText = "1. 重新建立连接";
+    }
+
+    // 更新 UI 状态
+    function updateStatus(isConnected) {
+        if (isConnected) {
+            statusText.innerText = "已连接";
+            statusText.className = "status-indicator status-connected";
+        } else {
+            statusText.innerText = "已断开";
+            statusText.className = "status-indicator status-closed";
+        }
+    }
+</script>
+
+</body>
+</html>

@@ -1,0 +1,46 @@
+导入业务
+	1. entry_node
+		判断是否是pdf, 如果是则走pdf处理节点
+		不是则走后续节点
+		state["is_pdf_read_enabled"] = True
+		state["pdf_path"] = import_file_path
+
+	2. pdf_to_md_node(pdf转md)
+		通过mineru将pdf转为md文件
+		state["md_path"] = md_path
+
+	3. md_img_node(md图片处理)
+		a. 提取图片上下文: [(img_name, img_path, (head_title, pre_paragraphs, post_paragraphs))]
+		b. 图片上下文生成摘要:[{"${img_name}":"${summary}"}]
+		c. 上传图片到minio: [{"${img_name}":"${minio_url}"}]
+		d. 替换md_content: 正则匹配图片 ![${summary}](${minio_url})
+		
+		state["md_content"] = new_md_content
+		state["md_path"] = new_md_file_path
+		
+	4. document_split_node(文档切割)
+		a. 粗切 (根据标题切割(核心)) -> {"title":"","body": "","file_title":"","parent_title": ""}
+		b. 表格table处理
+		c. 长切(max_content_length) 使用 RecursiveCharacterTextSplitter 切割
+		d. 短合(min_content_length) 按照 file_title 作为同源文档进行合并 
+		state['chunks'] = chunks
+		
+	5. item_name_recognition_node(嵌入商品名)
+		a. llm提取商品名(chunks[:3] 前三个切片)
+		b. 商品名向量化
+		c. 存入向量: dense_vector,sparse_vector,file_title,item_name
+		chunk['item_name'] = item_name
+		state['item_name'] = item_name
+		
+	6. beg_embedding_chunks_node(嵌入chunks)
+		a. 分批嵌入向量化chunks(每批16)
+		chunk['dense_vector'] = dense_vector
+        chunk['sparse_vector'] = sparse_vector
+		state['chunks'] = chunks
+		
+	7. import_milvus_node(向量存储)
+		a. 存入向量: chunk_id,dense_vector,sparse_vector,content, title, parent_title,file_title,item_name
+		chunk['chunk_id'] = chunk_id
+		state['chunks'] = chunks
+		
+	8. knowledge_graph_node(知识图谱节点)

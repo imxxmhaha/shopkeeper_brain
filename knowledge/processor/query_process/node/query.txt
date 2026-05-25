@@ -1,0 +1,64 @@
+查询业务
+	1. item_name_confirm_node (商品确认节点)
+		a. 获取用户原始问题
+		b. 构建历史会话
+		c. llm + 历史会话 + prompt => 重写 用户问题 + 商品名
+		d. 商品名向量化查询 milvus (kb_item_names)
+		e. 评分对齐 => 确定 confirmed_item, options
+		f. confirmed_item有值, 直接走后续的多路检索
+		g. options有多个, 给用户确认具体是哪个商品
+
+		state['rewritten_query'] = rewritten_query
+		state['item_names'] = confirmed
+		state['answer'] = (f"我不确定您指的是哪款产品。"
+                               f"您是在询问以下产品吗：{'、'.join(options)}？")
+
+	2. vector_search_node item向量查询节点
+		a. 问题向量化(BGE-M3) => dense, sparse
+		b. 构建milvus混合查询请求: dense, sparse + item_names_filter
+		c. 获得milvus结果 resp: [[{"chunk_id", "content", "item_name" }]]
+
+		state["embedding_chunks"]=reps[0]
+
+	3. hyde_search_node 假设性查询节点
+		a. 问题 + item_hint + llm =>  假设性文档
+		b. 假设性文档向量化(BGE-M3) => dense, sparse
+		b. 构建milvus混合查询请求: dense, sparse + item_names_filter
+		c. 获得milvus结果 resp: [[{"chunk_id", "content", "item_name" }]]
+
+		state["hyde_embedding_chunks"]=reps[0]
+
+	4. mcp_search_node mcp网络查询节点
+		a. 构建阿里百炼: mcp_client(bailian_web_search)
+		b. 查询获得结果: mcp_result
+
+		state["web_search_docs"]=mcp_result
+
+	5. RRF_node 粗排
+	    why rrf : 屏蔽量程不一致、开箱即用、鼓励共识、惩罚离散
+		a. 获取各路搜索的结果（排除网络搜索:rerank节点做）
+		b. 为不同路的搜索结果设置不同的权重
+		c. 使用rrf算法: sum(weight/(k + rank))，k通常取默认值60
+		d. 获取按照分数倒序后的 rrf_chunks
+
+		state['rrf_chunks'] = rrf_chunks
+
+	6. rerank_node  精排: 重排序节点
+	    why rerank:
+	        解决rrf不看语义只看排名: 可能留下一些语义不太相关的记录
+	        mcp加入到精排: RRF 靠 chunk_id 投票，网络结果没法投；Reranker 靠语义打分，网络结果能参与。
+
+		a. 合并多源文档(包括web_search)
+		b. Rerank精排(精排打分): bge-reranker-large
+		c. 动态Tok_K截取(断崖检测) 获得 cutoff_docs
+
+		state['reranked_docs'] = cutoff_docs
+
+	7. answer_output_node 答案输出节点
+		a. answer已有答案 → 直接返回
+		b. 构建提示词 → 调用 LLM 生成答案
+		c. 写入会话历史记录mongodb（用户问题 + 助手回答）
+		d. 流式模式发送结束事件
+
+		state["prompt"] = prompt
+		state["answer"] = answer

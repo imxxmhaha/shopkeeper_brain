@@ -1,0 +1,7 @@
+[2026-05-13 10:38:32] [    INFO] [root] - hello world
+[2026-05-13 10:43:20] [    INFO] [test_logger.py] - hello world
+[2026-05-13 10:53:11] [    INFO] [root] - hello world
+[2026-05-13 10:53:30] [    INFO] [root] - hello world
+[2026-05-13 10:53:37] [    INFO] [root] - hello world
+[2026-05-13 10:54:02] [    INFO] [test_logger.py] - hello world
+[2026-05-13 10:55:32] [    INFO] [test_logger.py] - hello world
