@@ -212,7 +212,7 @@ class AnswerOutputNode(BaseNode):
 
     def _stream_generate(self, llm_client, prompt, task_id):
         """流式生成，逐 chunk 推送 delta 事件。
-         返回的是一个一个token(不是一个中文字符就是一个token )
+         返回的是一个一个token(不是一个中文字符就是一个token ), 测试
         """
         accumulated_answer = ""
         try:
