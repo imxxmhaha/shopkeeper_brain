@@ -1,0 +1,52 @@
+
+1. 前后端交互实现动态感知任务状态
+    a. 前端轮训, 查询任务状态, 获取数据就更新
+    b. 使用sse, 后端推送前端任务状态. 适用于后端给前端推送, 非全双工.
+    c. 使用websocket, 适用于前后端互相推送, 全双工.
+
+2. SSE 整体流程
+    a. 前端输入问题query, 后端返回session_id, task_id
+            session_id 对应会话id, task_id 对应会话内的每一次提问, session_id 在前端 local_storage里面存储
+
+    b. 前端发送查询请求:/status/{task_id}, 后端通过设置响应头: text/event-stream;
+        text/event-stream; (告诉浏览器 后端开始发流式数据了，请不要关闭连接，而是持续接收。)
+		return StreamingResponse(sse_generator(task_id, request), media_type="text/event-stream")
+		sse_generator(task_id, request)
+			==> content: ContentStream
+				==> AsyncIterable[str | bytes | memoryview] | Iterable[str | bytes | memoryview]
+					实际就是 同步或异步的 字符串/字节 迭代器 刚好可以通过生成器 + yield
+						==> yield _sse_pack(stream_queue#event, stream_queue#data)
+							=> 异步流式迭代推送前端
+
+    c. SSE流式处理后端async异步处理的架构
+        生产者/消费者模型: queue.Queue 公共数据读写队列, 生产者异步往里面写, 消费者感知并读取, yield推送给前端
+        异步事件循环组:  queue.Queue是阻塞的, 使用event loop 避免了阻塞整个异步事件循环 (可以使用 asyncio.Queue 优化)
+
+    d. 数据结构的设计
+        session_id (1): task_id (N)
+		stream_queue: {"event": event", "data": data}
+
+			event: "ready", "progress", "delta", "final"
+
+			data: {
+				"status": get_task_status(task_id),
+				"done_list": get_done_task_list(task_id),
+				"running_list": get_running_task_list(task_id),
+				"answer": state['answer']
+			}
+
+			写入时机:
+				base_node#__call__: 每个节点处理前前置后置:
+					push_sse_event(task_id, "progress", {"status": "","done_list": [],"running_list": []})
+				answer_node#llm.stream:
+					push_sse_event(task_id, "delta", {"delta": delta_text})
+				answer_node#处理后:
+					push_sse_event(task_id, "final",{"answer": state.get("answer", "")})
+
+
+		_tasks_status: ["processing", "completed", "failed"]
+		_tasks_done_list: [node_name,...]
+		_tasks_running_list: [node_name,...]
+
+
+		_tasks_result: {"task_id": {"answer": ${answer}}} ==> 非流式的时候用到
